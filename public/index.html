@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Remote Monitor Demo</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 24px; background: #0e1220; color: #eef2ff; }
+      h1, h2 { margin-bottom: 8px; }
+      .card { background: #1a2034; padding: 16px; border-radius: 10px; margin-bottom: 16px; }
+      table { width: 100%; border-collapse: collapse; }
+      th, td { border-bottom: 1px solid #334155; padding: 8px; text-align: left; font-size: 14px; }
+      .online { color: #4ade80; font-weight: 700; }
+      .offline { color: #fb7185; font-weight: 700; }
+      code { background: #0b1020; border-radius: 6px; padding: 2px 6px; }
+      .small { color: #94a3b8; font-size: 13px; }
+      button { padding: 8px 12px; border-radius: 8px; border: 0; cursor: pointer; }
+      .ok { color: #4ade80; }
+      .bad { color: #fb7185; }
+    </style>
+  </head>
+  <body>
+    <h1>Consent-based Remote Monitoring Lab</h1>
+    <p class="small">Visible monitoring only. Sensitive actions require explicit consent.</p>
+    <p class="small">SSE connection: <span id="conn" class="bad">disconnected</span></p>
+
+    <div class="card">
+      <h2>Connected Devices</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Device</th><th>Platform</th><th>Status</th><th>Battery</th><th>Network</th><th>Last Seen</th>
+          </tr>
+        </thead>
+        <tbody id="devices"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Audit Log (latest 20)</h2>
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Device</th><th>Action</th><th>Result</th><th>Source</th></tr>
+        </thead>
+        <tbody id="logs"></tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>Quick Simulators</h2>
+      <button id="simulate">Send heartbeat</button>
+      <button id="allow">Log consent: allow screenshot</button>
+      <button id="deny">Log consent: deny live_camera</button>
+    </div>
+
+    <script>
+      const deviceTable = document.getElementById('devices');
+      const logTable = document.getElementById('logs');
+      const conn = document.getElementById('conn');
+
+      function renderDevices(devices) {
+        deviceTable.innerHTML = devices.map((d) => `
+          <tr>
+            <td><code>${d.deviceId}</code> ${d.name || ''}</td>
+            <td>${d.platform || '-'}</td>
+            <td class="${d.status === 'online' ? 'online' : 'offline'}">${d.status || 'offline'}</td>
+            <td>${d.battery ?? '-'}%</td>
+            <td>${d.network || '-'}</td>
+            <td>${d.lastSeen || '-'}</td>
+          </tr>
+        `).join('');
+      }
+
+      function renderLogs(logs) {
+        logTable.innerHTML = logs.map((l) => `
+          <tr>
+            <td>${l.time}</td>
+            <td>${l.deviceId}</td>
+            <td>${l.action}</td>
+            <td>${l.allowed ? 'allowed' : 'blocked'}</td>
+            <td>${l.detail?.source || '-'}</td>
+          </tr>
+        `).join('');
+      }
+
+      function connectEvents() {
+        const events = new EventSource('/events');
+
+        events.onopen = () => {
+          conn.textContent = 'connected';
+          conn.className = 'ok';
+        };
+
+        events.onerror = () => {
+          conn.textContent = 'disconnected';
+          conn.className = 'bad';
+        };
+
+        events.addEventListener('snapshot', (event) => {
+          const msg = JSON.parse(event.data);
+          renderDevices(msg.devices || []);
+          renderLogs(msg.logs || []);
+        });
+      }
+
+      async function post(url, body) {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        if (!response.ok) {
+          const text = await response.text();
+          throw new Error(text || 'Request failed');
+        }
+      }
+
+      document.getElementById('simulate').onclick = () => post('/api/heartbeat', {
+        deviceId: 'browser-demo',
+        name: 'Browser Demo Device',
+        platform: navigator.userAgent,
+        battery: 75,
+        network: 'wifi'
+      });
+
+      document.getElementById('allow').onclick = () => post('/api/consent', {
+        deviceId: 'browser-demo',
+        action: 'screenshot',
+        allow: true
+      });
+
+      document.getElementById('deny').onclick = () => post('/api/consent', {
+        deviceId: 'browser-demo',
+        action: 'live_camera',
+        allow: false
+      });
+
+      connectEvents();
+    </script>
+  </body>
+</html>
